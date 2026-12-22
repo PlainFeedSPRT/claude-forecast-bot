@@ -1,0 +1,72 @@
+name: Forecast
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: What to do
+        type: choice
+        options: [run, check, test, missed, learn]
+        default: run
+  schedule:
+    - cron: "13,43 * * * *"   # GitHub skips many of these, so each run also starts the next one (see "next" below)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forecast
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    if: vars.LIVE == '1' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    env:
+      LIVE: ${{ vars.LIVE }}
+      CONTESTS: ${{ vars.CONTESTS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Claude
+        run: npm install -g @anthropic-ai/claude-code@2.1.354
+      - name: Tests
+        run: python -m unittest discover tests
+      - name: Forecast
+        if: inputs.command != 'test'
+        run: python bot.py ${{ inputs.command || 'run' }}
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  next:
+    # Waits 20 minutes on the "every-20-minutes" environment timer (free while waiting), then starts the next run.
+    # The self-restart idea is from the MIT-licensed carlgauss7337/futureeval-bot.
+    needs: forecast
+    if: ${{ !cancelled() && vars.LIVE == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: every-20-minutes
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Start the next run
+        run: |
+          ended=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/jobs" --jq '[.jobs[] | select(.status=="completed") | .completed_at] | max')
+          waited=$(( $(date +%s) - $(date -d "$ended" +%s) ))
+          if [ "$waited" -lt 600 ]; then
+            echo "::error::The every-20-minutes environment has no wait timer. Not starting another run."; exit 1
+          fi
+          newer=$(gh api "repos/$REPO/actions/workflows/forecast.yml/runs?per_page=30" --jq "[.workflow_runs[] | select(.status != \"completed\" and .id > $GITHUB_RUN_ID)] | length")
+          if [ "$newer" -gt 0 ]; then echo "A newer run is already going."; exit 0; fi
+          gh workflow run forecast.yml --repo "$REPO" --ref "${{ github.event.repository.default_branch }}"
