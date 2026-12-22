@@ -1,0 +1,130 @@
+[
+{
+"id": 43321,
+"question": {
+"id": 43322,
+"title": "How many of these 15 top US executive branch officials will be out before 2027?",
+"type": "discrete",
+"status": "open",
+"description": "Donald Trump's first term was characterized by a historic amount of turnover. According to the [Brookings Institution](https://www.brookings.edu/articles/tracking-turnover-in-the-trump-administration/), the occupants of senior level positions got fired, quit, or otherwise left their positions in the following numbers:\r\n\r\n| President        | N      | Year 1  | Year 2  | Year 3  | Year 4 | Total turnover |\r\n| ---------------- | ------ | ------- | ------- | ------- | ------ | -------------- |\r\n| Ronald Reagan    | 60     | 17%     | 40%     | 13%     | 8%     | 78%            |\r\n| George H.W. Bush | 57     | 7%      | 18%     | 32%     | 9%     | 66%            |\r\n| Bill Clinton     | 70     | 11%     | 27%     | 20%     | 16%    | 74%            |\r\n| George W. Bush   | 63     | 6%      | 27%     | 25%     | 5%     | 63%            |\r\n| Barack Obama     | 53     | 9%      | 15%     | 43%     | 4%     | 71%            |\r\n| **Donald Trump** | **65** | **35%** | **31%** | **17%** | **9%** | **92%**        |\r\n\r\nAdditionally, several roles under Trump had what Brookings calls \"serial turnover,\" such as four National Security Advisors in the four years, four White House Chiefs of Staff and four Press Secretaries.\r\n\r\nAt the time of this question's writing, none of the listed roles had turned over. However, there have been calls for many to resign or be fired:\r\n\r\n* In December 2025 there were [calls](https://thehill.com/homenews/senate/5634559-republicans-hegseth-leadership-pentagon/) for Pete Hegseth to resign over the killing of four crew members of an alleged drug smuggling boat.&#x20;\r\n* Calls for Pam Bondi to resign, which [gained](https://www.newsweek.com/petition-pam-bondi-signatures-resign-2098711) [steam](https://www.cnn.com/2025/07/07/politics/bondi-epstein-files-client-list-suicide-memo) over her handling of files related to convicted child molester Jeffrey Epstein. Dan Bongino [nearly resigned](https://www.nbcnews.com/politics/justice-department/dan-bongino-weighs-resigning-fbi-heated-confrontation-pam-bondi-epstei-rcna218388) over the controversy in July.\r\n* Scrutiny over Kash Patel's handling of FBI resources, [such as](https://www.ms.now/news/kash-patel-girlfriend-fbi-detail-wilkins-ride-home) having FBI agents drive one of his girlfriend's inebriated friends home after a night of drinking.",
+"resolution_criteria": "This question resolves as the number of the following 15 officials who leave their position, formally announce they will leave their position, or whose agency announces that they have left or will leave their position, before January 1, 2027:\r\n\r\n| Role                                                           | Incumbent             |\r\n| -------------------------------------------------------------- | --------------------- |\r\n| Secretary of State and National Security Advisor               | Marco Rubio           |\r\n| Secretary of the Treasury                                      | Scott Bessent         |\r\n| Secretary of Defense                                           | Pete Hegseth          |\r\n| Attorney General                                               | Pam Bondi             |\r\n| Secretary of Health & Human Services                           | Robert F. Kennedy Jr. |\r\n| Secretary of Commerce                                          | Howard Lutnick        |\r\n| Secretary of Homeland Security                                 | Kristi Noem           |\r\n| Director of National Intelligence                              | Tulsi Gabbard         |\r\n| Director of the Central Intelligence Agency                    | John Ratcliffe        |\r\n| OMB Director                                                   | Russell Vought        |\r\n| White House Chief of Staff                                     | Susie Wiles           |\r\n| DOJ (FBI) Director                                             | Kash Patel            |\r\n| Border Czar                                                    | Tom Homan             |\r\n| Senior Counselor for Trade/Manufacturing                       | Peter Navarro         |\r\n| Deputy Chief of Staff for Policy and Homeland Security Advisor | Stephen Miller        |",
+"fine_print": "Any person in more than one listed role at the opening of this question must leave both roles in order to count.",
+"unit": "Officials",
+"options": null,
+"scaling": {
+"range_min": -0.5,
+"range_max": 15.5,
+"nominal_min": 0,
+"nominal_max": 15,
+"zero_point": null,
+"open_upper_bound": false,
+"open_lower_bound": false,
+"inbound_outcome_count": 16
+},
+"open_lower_bound": false,
+"open_upper_bound": false,
+"inbound_outcome_count": 16,
+"open_time": "2026-04-27T14:56:00Z",
+"scheduled_close_time": "2027-01-01T00:00:00Z",
+"scheduled_resolve_time": "2027-01-01T18:00:00Z",
+"resolution": null
+}
+},
+{
+"id": 43323,
+"question": {
+"id": 43325,
+"title": "What will be Donald Trump's net approval on December 31, 2026?",
+"type": "numeric",
+"status": "open",
+"description": "US President Donald Trump's net approval rating has long hovered between -10 and -20, with him holding an unprecedentedly [stable approval rating](https://en.wikipedia.org/wiki/Opinion_polling_on_the_first_Trump_presidency) during his first term.&#x20;\r\n\r\nDuring Trump's second term, his approval has moved more substantially, starting with a positive approval rating, before dropping into a negative rating, reaching the high teens as of December 2025.",
+"resolution_criteria": "This question will resolve as Donald Trump's net approval rating on December 31, 2026, according to data from the [Silver Bulletin](https://www.natesilver.net/p/trump-approval-ratings-nate-silver-bulletin).",
+"fine_print": "If data for December 31, 2026 are not published by the Silver Bulletin, this question will resolve as Trump's net approval on the latest available day in December. If Silver Bulletin ceases to publish Trump's approval rating, this question will be **annulled**.",
+"unit": "%",
+"options": null,
+"scaling": {
+"range_min": -35,
+"range_max": 0,
+"nominal_min": -35,
+"nominal_max": 0,
+"zero_point": null,
+"open_upper_bound": true,
+"open_lower_bound": true,
+"inbound_outcome_count": 200
+},
+"open_lower_bound": true,
+"open_upper_bound": true,
+"inbound_outcome_count": 200,
+"open_time": "2026-04-27T15:03:00Z",
+"scheduled_close_time": "2026-12-31T00:00:00Z",
+"scheduled_resolve_time": "2027-01-01T00:00:00Z",
+"resolution": null
+}
+},
+{
+"id": 43326,
+"question": {
+"id": 43331,
+"title": "Which party will hold the most seats in the US House of Representatives after the 2026 elections?",
+"type": "multiple_choice",
+"status": "open",
+"description": "The 2026 midterm elections are scheduled for Tuesday, November 3. The US House of Representatives has 435 seats. [As of early 2025](https://ballotpedia.org/119th_United_States_Congress), 218 are held by members of the Republican Party, 215 are held by Democrats, and 2 are vacant.\n\nRepresentatives are elected for 2-year terms, and elections are held every two years; so all of the seats are up for contest in every election. The winners of the 2026 House elections will join the Senate to form the 120th Congress.",
+"resolution_criteria": "This question will resolve as the party that holds more House of Representatives seats than any other party in the 120th Congress, which is the one scheduled to be elected November 3, 2026 and take office in January 3, 2027.\n\nIndependent representatives will be counted as part of the party they caucus with.\n\nThis question will resolve as **Other** if:\n\n* Republicans and Democrats hold an equal number of seats.\n* A third party holds more seats than both Republicans and Democrats.\n* Independents that do not caucus with either party hold more seats than both Republicans and Democrats.\n* More seats are vacant than the ones held by both Republicans and Democrats.",
+"fine_print": "Metaculus will resolve this question based on the final result of the elections, including special elections, recounts, or run-offs.\n\nIf Democrats or Republicans change name, the options will be renamed accordingly.",
+"unit": "",
+"options": [
+"Democrats",
+"Republicans",
+"Other"
+],
+"scaling": {
+"range_min": null,
+"range_max": null,
+"nominal_min": null,
+"nominal_max": null,
+"zero_point": null,
+"open_upper_bound": false,
+"open_lower_bound": false,
+"inbound_outcome_count": null
+},
+"open_lower_bound": false,
+"open_upper_bound": false,
+"inbound_outcome_count": null,
+"open_time": "2026-04-27T15:18:00Z",
+"scheduled_close_time": "2026-11-02T00:00:00Z",
+"scheduled_resolve_time": "2026-11-05T00:00:00Z",
+"resolution": null
+}
+},
+{
+"id": 43327,
+"question": {
+"id": 43332,
+"title": "Will any of Belgium, France, Italy, Luxembourg, Netherlands, and/or Germany leave the EU before 2027?",
+"type": "binary",
+"status": "open",
+"description": "Anti-European sentiment is running strong in the EU and it may grow stronger – strong enough to destroy it, maybe? The UK voted for Brexit and political pundits are already discussing [Nexit](http://www.express.co.uk/news/world/717904/Nexit-Dutch-turn-right-euroscepticism-Geert-Wilders-Mark-Rutte), [Frexit](https://www.theguardian.com/politics/2016/jun/27/frexit-nexit-or-oexit-who-will-be-next-to-leave-the-eu) and [Quitaly](https://www.theguardian.com/business/economics-blog/2016/jul/26/italy-economy-banks-loans-crisis-europe).\n\nSome commentators argue that Brexit is already the end of the EU as we know it, some would say that Brexit may be fine but if any other country was to leave would spell the end of the union. We choose an even stricter criterion by requiring then one of the [6 original founders of the ECSC](https://en.wikipedia.org/wiki/Inner_Six) leave the union to decree the end of the EU as we know it.",
+"resolution_criteria": "This question will resolve as **Yes** if, before January 1, 2027, one or more of Belgium, France, Italy, Luxembourg, Netherlands, and/or Germany triggers Article 50 of the Treaty of Lisbon by notifying the European Council of its intention to leave the union.\n\nIt also resolves as positive if by the same deadline the entity called European Union  has dissolved completely or dissolved to create a new politico-economic union of some European nations under a different name",
+"fine_print": "",
+"unit": "",
+"options": null,
+"scaling": {
+"range_min": null,
+"range_max": null,
+"nominal_min": null,
+"nominal_max": null,
+"zero_point": null,
+"open_upper_bound": false,
+"open_lower_bound": false,
+"inbound_outcome_count": null
+},
+"open_lower_bound": false,
+"open_upper_bound": false,
+"inbound_outcome_count": null,
+"open_time": "2026-04-27T15:39:00Z",
+"scheduled_close_time": "2026-12-31T23:59:00Z",
+"scheduled_resolve_time": "2027-01-31T23:59:00Z",
+"resolution": null
+}
+}
+]
