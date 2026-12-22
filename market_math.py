@@ -115,6 +115,11 @@ def days_left(end, sym, today):
     return max(sum((day := today + timedelta(d)).weekday() < 5 and day not in CLOSED for d in range(1, n + 1)), 1)
 
 
+def since(last, today):
+    """Count from the day of the last price, so tonight's run before a Monday still counts Monday."""
+    return max(min(last, today), today - timedelta(5))
+
+
 def assets(q):
     """Symbols named in the question, in the order they appear."""
     title = q["title"]
@@ -144,7 +149,8 @@ def hint(q, today=None):
         return ""
     rnd, out = random.Random(7), []
     if re.search(r"\bvix\b", title, re.I):
-        rows, n = vix(), days_left(end, "", today)
+        rows = vix()
+        n = days_left(end, "", since(rows[-1][0], today))
         if re.search(r"max|highest|peak|high", title, re.I):
             out.append(f"Highest VIX over the next {n} trading days, last close {rows[-1][2]:g} on {rows[-1][0]}: {line(vix_ahead(rows, n, True))}")
         else:
@@ -155,11 +161,11 @@ def hint(q, today=None):
             return ""
         data = {s: yahoo(s) for s in syms}
         for s in syms:
-            c, n = [data[s][d] for d in sorted(data[s])], days_left(end, s, today)
+            c, n = [data[s][d] for d in sorted(data[s])], days_left(end, s, since(max(data[s]), today))
             out.append(f"{s}, {n} {'days' if s.endswith('-USD') else 'trading days'} from now, last {c[-1]:.6g}: {line(spots(level(c, s, n, rnd)))}")
         if len(syms) == 2 and re.search(r"exceed|outperform|more than|higher than|versus|vs", title, re.I):
             both = sorted(set(data[syms[0]]) & set(data[syms[1]]))
-            n = days_left(end, syms[0], today)
+            n = days_left(end, syms[0], since(both[-1], today))
             g = gap([data[syms[0]][d] for d in both], [data[syms[1]][d] for d in both], n, rnd)
             out.append(f"Percent return of {syms[0]} minus {syms[1]} over {n} trading days: {line(spots(g))}")
     return ("# Computed ranges (from price history, not a view)\n" + "\n".join(out) +

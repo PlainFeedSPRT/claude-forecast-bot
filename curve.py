@@ -5,6 +5,7 @@ the MIT-licensed m-ad/claude_forecasting_auto post-mortem; this is a separate im
 """
 import math
 from bisect import bisect_right
+from datetime import datetime, timezone
 
 PCTS = (1, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 99)
 FLOOR = 0.05          # share of the in-range mass spread evenly over the question's range
@@ -21,6 +22,18 @@ def num(x):
     if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
         raise ValueError(f"not a number: {x!r}")
     return float(x)
+
+
+def value(q, x):
+    """A number, or for date questions a date like 2027-03-01 turned into the site's time number."""
+    if q["type"] == "date" and isinstance(x, str) and "-" in x.strip()[1:]:
+        d = datetime.fromisoformat(x.strip().replace("Z", "+00:00"))
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+    return num(x)
+
+
+def day(v):
+    return datetime.fromtimestamp(v, timezone.utc).strftime("%Y-%m-%d")
 
 
 def size(q):
@@ -185,14 +198,14 @@ def parse(q, raw):
             if set(est) - known:
                 raise ValueError(f"unknown outcomes {sorted(set(est) - known)[:4]}")
             return check(from_pmf(q, est), q)
-        est = {p: num(raw[str(p)]) for p in PCTS}
+        est = {p: value(q, raw[str(p)]) for p in PCTS}
         vals = [est[p] for p in PCTS]
         if any(b < a for a, b in zip(vals, vals[1:])):
             raise ValueError("percentiles go down")
         if not -1.0 <= loc(q["scaling"], est[50]) <= 2.0:
             raise ValueError("middle value is far outside the question's range, check the unit")
         return check(from_percentiles(q, est), q)
-    except (KeyError, TypeError, AttributeError, ZeroDivisionError) as e:
+    except (KeyError, TypeError, AttributeError, ZeroDivisionError, OverflowError) as e:
         raise ValueError(f"malformed estimate: {e!r}") from e
 
 
@@ -218,7 +231,7 @@ def payload(q, ans):
     t = q["type"]
     return {"probability_yes": round(ans, 4) if t == "binary" else None,
             "probability_yes_per_category": ans if t == "multiple_choice" else None,
-            "continuous_cdf": ans if t in ("numeric", "discrete") else None}
+            "continuous_cdf": ans if t in ("numeric", "discrete", "date") else None}
 
 
 def pretty(v):
@@ -230,13 +243,14 @@ def middle(q, cdf, p=0.5):
     """Value at probability p, for the written comment."""
     s, n = q["scaling"], len(cdf) - 1
     lo, hi, zp = float(s["range_min"]), float(s["range_max"]), s.get("zero_point")
+    say, less, more = (day, "before", "after") if q["type"] == "date" else (pretty, "below", "above")
     if p <= cdf[0]:
-        return f"below {pretty(lo)}"
+        return f"{less} {say(lo)}"
     if p >= cdf[-1]:
-        return f"above {pretty(hi)}"
+        return f"{more} {say(hi)}"
     i = max(bisect_right(cdf, p) - 1, 0)
     u = (i + (p - cdf[i]) / (cdf[i + 1] - cdf[i])) / n
     if zp is None:
-        return pretty(lo + (hi - lo) * u)
+        return say(lo + (hi - lo) * u)
     r = (hi - zp) / (lo - zp)
-    return pretty(lo + (hi - lo) * (r ** u - 1) / (r - 1))
+    return say(lo + (hi - lo) * (r ** u - 1) / (r - 1))

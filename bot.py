@@ -32,7 +32,7 @@ import market_math
 HERE = Path(__file__).resolve().parent
 KEYFILE = Path.home() / ".metaculus-bot" / "keys.txt"
 API = "https://www.metaculus.com/api"
-TYPES = ("binary", "multiple_choice", "numeric", "discrete")
+TYPES = ("binary", "multiple_choice", "numeric", "discrete", "date")
 PRACTICE = "bot-testing-area"
 WEB = "WebSearch,WebFetch"
 DATA_TOOLS = "mcp__data"
@@ -44,6 +44,9 @@ PLANS = {"main": {"team": TEAM, "lead": "opus"},
          "mini": {"team": TEAM[:3], "lead": "opus"}}
 LEAD_WEIGHT = 0.5     # the other half is the average of the team
 SAVE_ABOVE = 0.6      # once this much of the plan is used, two members instead of the full team
+SLOW_ABOVE = 0.4      # questions open for weeks wait while more than this much of the plan is used
+SLOW_PER_RUN = 2      # and only this many of them per run
+FINAL_HOURS = 5       # contests that score the answer held at closing time get a last answer this close to it
 
 _lock = threading.Lock()
 
@@ -73,15 +76,32 @@ def setting(name, default):
 
 
 def contests():
-    """[(contest id or slug, plan name)], e.g. CONTESTS=spring-futureeval-2027:main,minibench:mini"""
+    """[(contest, plan name, how it scores updates or "")]. CONTESTS is "auto" or a list like spring-futureeval-2027:main,minibench:mini"""
+    if setting("CONTESTS", "auto") == "auto":
+        return find_contests()
     out = []
-    for part in setting("CONTESTS", "minibench:mini").split(","):
+    for part in setting("CONTESTS", "").split(","):
         slug, _, plan = part.strip().partition(":")
         if slug:
-            out.append((slug, plan or "main"))
-    bad = [p for _, p in out if p not in PLANS]
+            out.append((slug, plan or "main", ""))
+    bad = [p for _, p, _ in out if p not in PLANS]
     if bad:
         raise SystemExit(f"unknown plan {bad[0]!r} in CONTESTS")
+    return out
+
+
+def find_contests():
+    """Every running contest that can pay a bot. New ones are picked up by themselves."""
+    out = [("minibench", "mini", "")]  # the site leaves this one out of its list
+    listing = api("GET", "projects/tournaments/")
+    for t in listing if isinstance(listing, list) else listing["results"]:
+        name, prize, end = t.get("slug") or str(t["id"]), float(t.get("prize_pool") or 0), when(t.get("close_date"))
+        if (t.get("bot_leaderboard_status") not in ("bots_only", "include") or prize <= 0 or name == "minibench"
+                or t.get("user_permission") in (None, "viewer") or (end and end < datetime.now(timezone.utc))):
+            continue
+        # Bots-only contests want one answer per question. The others reward keeping it fresh.
+        updates = "" if t["bot_leaderboard_status"] == "bots_only" else t.get("score_type") or "peer"
+        out.append((name, "main" if prize >= 5000 else "mini", updates))
     return out
 
 
@@ -118,7 +138,7 @@ def posts(contest, statuses="open", order="-open_time", most=400):
     out, size = [], 50
     while len(out) < most:
         page = api("GET", "posts/", params={"tournaments": [contest], "statuses": statuses, "limit": size,
-                                            "forecast_type": ",".join(TYPES), "order_by": order,
+                                            "forecast_type": ",".join(TYPES + ("group_of_questions",)), "order_by": order,
                                             "offset": len(out), "with_cp": "true"}).get("results") or []
         out += page
         if len(page) < size:
@@ -131,6 +151,22 @@ def answered(q):
     return bool((mine.get("latest") or {}).get("forecast_values") or mine.get("history"))
 
 
+def questions(p):
+    """The question in a post, or every question in a group. Groups share their rules, so those are copied into each."""
+    if p.get("question"):
+        return [p["question"]]
+    g = p.get("group_of_questions") or {}
+    texts = ("description", "resolution_criteria", "fine_print")
+    return [{**s, **{k: s.get(k) or g.get(k) for k in texts}, "in_group": True} for s in g.get("questions") or []]
+
+
+def last_answer(q):
+    """When my current answer went in, or 0 if there is none or it ran out."""
+    mine = (q.get("my_forecasts") or {}).get("latest") or {}
+    over = mine.get("end_time")
+    return 0 if not mine.get("forecast_values") or (over and over <= time.time()) else mine.get("start_time") or time.time()
+
+
 def when(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
 
@@ -140,10 +176,32 @@ def minutes_left(q):
     return (t - datetime.now(timezone.utc)).total_seconds() / 60 if t else 180.0
 
 
-def todo(listing):
-    """Open, supported, not answered yet."""
-    return [(p["id"], q) for p in listing
-            if (q := p.get("question")) and q.get("status") == "open" and q.get("type") in TYPES and not answered(q)]
+def due(q, updates=""):
+    """Does this question need an answer now? `updates` is how the contest scores, or "" for one answer only."""
+    if q.get("status") != "open" or q.get("type") not in TYPES:
+        return False
+    opened, closes, now = when(q.get("open_time")), when(q.get("scheduled_close_time")), datetime.now(timezone.utc)
+    age = (time.time() - last_answer(q)) / 3600
+    if updates.startswith("spot"):  # only the answer held at one moment counts
+        left = (((when(q.get("spot_scoring_time")) or closes or now + timedelta(days=9)) - now)).total_seconds() / 3600
+        return left > 0 and (not answered(q) or (left <= FINAL_HOURS < age))
+    if not answered(q):
+        return True
+    if not updates or not opened or not closes or closes - opened < timedelta(days=1):
+        return False
+    return age / 24 > min(21, max(3, (closes - opened).days / 8))  # every day counts, so refresh now and then
+
+
+def todo(listing, updates=""):
+    """[(post id, question)] that need an answer."""
+    return [(p["id"], q) for p in listing for q in questions(p) if due(q, updates)]
+
+
+def job(post_id, q, plan, updates):
+    """(can wait?, minutes left, post id, question id, plan, updates). Sorts the urgent ones first."""
+    left = minutes_left(q)
+    slow = bool(updates) and left > FINAL_HOURS * 60
+    return slow, left, post_id, q["id"], "mini" if slow else plan, updates
 
 
 def send(post_id, q, ans, comment):
@@ -151,6 +209,20 @@ def send(post_id, q, ans, comment):
     # No comment means no prize, so this one is retried for longer.
     api("POST", "comments/create/", {"text": comment, "parent": None, "included_forecast": True,
                                      "is_private": True, "on_post": post_id}, waits=(5, 15, 45, 90))
+
+
+def saved(post_id, question_id):
+    """(answer saved, comment saved), read back from the site."""
+    time.sleep(3)
+    q = next(q for q in questions(api("GET", f"posts/{post_id}/")) if q["id"] == question_id)
+    mine = api("GET", "comments/", params={"post": post_id, "author": api("GET", "users/me/")["id"],
+                                           "is_private": "true", "limit": 5})
+    return answered(q), any(about(c, q) for c in mine.get("results") or [])
+
+
+def about(c, q):
+    """Is this comment about this question? Only matters in groups, where all comments sit under one post."""
+    return not q.get("in_group") or f"\nquestion: {q['id']}\n" in (c.get("text") or "")
 
 
 # ---------------------------------------------------------------- Claude
@@ -320,19 +392,21 @@ def shape(q):
         if s.get("open_upper_bound", q.get("open_upper_bound")):
             keys += ["above"]
         return json.dumps({k: "<probability>" for k in keys})
-    return "{" + ", ".join(f'"{p}": <value>' for p in curve.PCTS) + "}"
+    what = '"<YYYY-MM-DD>"' if q["type"] == "date" else "<value>"
+    return "{" + ", ".join(f'"{p}": {what}' for p in curve.PCTS) + "}"
 
 
 def details(q):
     out = ""
     if q["type"] == "multiple_choice":
         out = f"Options: {json.dumps(q['options'], ensure_ascii=False)}\nProbabilities must sum to 1.\n"
-    elif q["type"] in ("numeric", "discrete"):
-        s = q["scaling"]
+    elif q["type"] in ("numeric", "discrete", "date"):
+        s, date = q["scaling"], q["type"] == "date"
         lo, hi = s.get("nominal_min", s["range_min"]), s.get("nominal_max", s["range_max"])
+        lo, hi = (curve.day(lo), curve.day(hi)) if date else (lo, hi)
         lo_open = s.get("open_lower_bound", q.get("open_lower_bound"))
         hi_open = s.get("open_upper_bound", q.get("open_upper_bound"))
-        out = f"Unit: {q.get('unit') or 'not stated, work it out from the text'}\n"
+        out = f"Unit: {'a date' if date else q.get('unit') or 'not stated, work it out from the text'}\n"
         out += f"Lowest value on the scale: {lo} ({'can go lower' if lo_open else 'cannot go lower'}).\n"
         out += f"Highest value on the scale: {hi} ({'can go higher' if hi_open else 'cannot go higher'}).\n"
         out += ("Give a probability for every possible value listed. They must sum to 1. "
@@ -546,10 +620,11 @@ def short(x):
 
 def comment(q, ans, runs, most=9500):
     """The private note the contest requires. The last line keeps every run's numbers, to learn from once the question is finished."""
-    data = "runs: " + json.dumps([{"start": r[0], "model": r[4].get("model"), "estimate": short(r[2])} for r in runs], ensure_ascii=False, separators=(",", ":"))
+    tag = f"question: {q['id']}\n" if q.get("in_group") else ""
+    data = tag + "runs: " + json.dumps([{"start": r[0], "model": r[4].get("model"), "estimate": short(r[2])} for r in runs], ensure_ascii=False, separators=(",", ":"))
     if len(data) > most // 2:
-        data = "runs: too long to keep"
-    parts = [f"**Final forecast:** {show(q, ans)}\n\nFrom {len(runs)} separate run{'s' if len(runs) > 1 else ''}" + (", half the weight on the lead." if runs[-1][0] == "lead" else ".")]
+        data = tag + "runs: too long to keep"
+    parts = [f"**Final forecast{' for ' + str(q.get('label')) if q.get('in_group') else ''}:** {show(q, ans)}\n\nFrom {len(runs)} separate run{'s' if len(runs) > 1 else ''}" + (", half the weight on the lead." if runs[-1][0] == "lead" else ".")]
     room = (most - len(parts[0]) - len(data)) // len(runs) - 120
     for r in sorted(runs, key=lambda r: r[0] != "lead"):
         parts.append(f"**{r[0].capitalize()} ({r[4].get('model')}):** {show(q, r[3])[:90]}\n\n{r[1][:max(room, 80)]}")
@@ -557,11 +632,10 @@ def comment(q, ans, runs, most=9500):
 
 
 # ---------------------------------------------------------------- commands
-def handle(post_id, plan, post=True):
+def handle(post_id, question_id, plan, updates="", post=True):
     """Answer one question. Asks the site again first, so nothing is ever answered twice."""
-    p = api("GET", f"posts/{post_id}/")
-    q = p["question"]
-    if post and (answered(q) or q.get("status") != "open" or minutes_left(q) < 3):
+    q = next(q for q in questions(api("GET", f"posts/{post_id}/")) if q["id"] == question_id)
+    if post and (not due(q, updates) or minutes_left(q) < 3):
         return "skipped"
     t = time.time()
     ans, text, uses = forecast(q, plan)
@@ -575,24 +649,31 @@ def handle(post_id, plan, post=True):
 def run():
     if os.environ.get("LIVE") != "1":
         raise SystemExit("LIVE is not 1, so nothing was sent.")
-    jobs, failed = [], 0
-    for slug, plan in contests():
+    jobs, failed = {}, 0
+    try:
+        entered = contests()
+    except (SiteError, KeyError, TypeError, ValueError) as e:
+        log(f"could not list the contests, so only MiniBench this time: {type(e).__name__}: {e}")
+        entered, failed = [("minibench", "mini", "")], 1
+    for slug, plan, updates in entered:
         try:
-            found = todo(posts(slug))
-            log(f"{slug}: {len(found)} open questions to answer")
-            jobs += [(plan != "main", minutes_left(q), pid, plan) for pid, q in found]
+            found = [job(pid, q, plan, updates) for pid, q in todo(posts(slug), updates)]
+            log(f"{slug}: {len(found)} open questions to answer" + (f", {n} of them can wait" if (n := sum(j[0] for j in found)) else ""))
+            for j in found:
+                jobs.setdefault(j[3], j)  # a question can sit in two contests
         except SiteError as e:
             failed += 1
             log(f"could not list {slug}: {e}")
-    jobs.sort()
-    jobs = jobs[:int(setting("MAX_QUESTIONS", "12"))]
+    jobs = sorted(jobs.values())
+    urgent = [j for j in jobs if not j[0]][:int(setting("MAX_QUESTIONS", "12"))]
+    slow = [j for j in jobs if j[0]][:SLOW_PER_RUN]
     out_of_room = threading.Event()
 
     def work(job):
         if out_of_room.is_set():
             return "no room"
         try:
-            handle(job[2], job[3])
+            handle(job[2], job[3], job[4], job[5])
             return "ok"
         except LimitReached as e:
             out_of_room.set()
@@ -603,23 +684,39 @@ def run():
             return "failed"
 
     with ThreadPoolExecutor(int(setting("PARALLEL", "3"))) as ex:
-        done = list(ex.map(work, jobs))
+        done = list(ex.map(work, urgent))
+    if slow and not out_of_room.is_set():
+        if plan_is_busy():
+            log("long-running questions wait: the Claude plan is busy")
+        else:
+            with ThreadPoolExecutor(SLOW_PER_RUN) as ex:
+                done += list(ex.map(work, slow))
     log(f"run finished: {done.count('ok')} ok, {done.count('failed')} failed, {done.count('no room')} left for later")
     if failed or "failed" in done or "no room" in done:
         raise SystemExit(1)  # turns the run red on GitHub, which emails the owner
 
 
+def plan_is_busy():
+    """More than SLOW_ABOVE of the Claude plan used? A one-word question gets the current number when no other did."""
+    try:
+        if not LOGINS.used:
+            ask_any("Reply with the single word: ok", "sonnet", False, 120)
+    except (LimitReached, RuntimeError):
+        return True
+    return LOGINS.used > SLOW_ABOVE
+
+
 def missed(days=3):
     since = datetime.now(timezone.utc) - timedelta(days=days)
     total, lost = 0, []
-    for slug, _ in contests():
+    for slug, *_ in contests():
         for p in posts(slug, "closed,resolved", "-scheduled_close_time", 100):
-            q = p.get("question") or {}
-            t = when(q.get("scheduled_close_time"))
-            if q.get("type") in TYPES and t and t >= since:
-                total += 1
-                if not answered(q):
-                    lost.append(p["id"])
+            for q in questions(p):
+                t = when(q.get("scheduled_close_time"))
+                if q.get("type") in TYPES and t and since <= t <= datetime.now(timezone.utc):
+                    total += 1
+                    if not answered(q):
+                        lost.append(p["id"])
     log(f"last {days} days: {total} questions closed, {len(lost)} without an answer {lost[:20]}")
     if lost:
         raise SystemExit(1)
@@ -627,27 +724,27 @@ def missed(days=3):
 
 def learn_from_results(most=150):
     me, items = api("GET", "users/me/")["id"], []
-    for slug, _ in contests():
+    for slug, *_ in contests():
         for p in posts(slug, "resolved", "-scheduled_close_time", most):
-            q = p.get("question") or {}
-            if q.get("type") not in TYPES or not answered(q):
-                continue
-            mine = api("GET", "comments/", params={"post": p["id"], "author": me, "is_private": "true", "limit": 10}).get("results") or []
-            runs = learn.saved_runs(mine)
-            if runs:
-                items.append((q, runs))
-            time.sleep(0.5)
+            for q in questions(p):
+                if q.get("type") not in TYPES or not answered(q):
+                    continue
+                mine = api("GET", "comments/", params={"post": p["id"], "author": me, "is_private": "true", "limit": 50}).get("results") or []
+                runs = learn.saved_runs([c for c in mine if about(c, q)])
+                if runs:
+                    items.append((q, runs))
+                time.sleep(0.5)
     print(learn.table(*learn.compare(items)) if items else "No finished questions with saved runs yet.")
 
 
-def practice(post, number, show_list=False):
+def practice(post, number, show_list=False, plan="main"):
     """Only the practice area: looking at answers to contest questions first is against the rules."""
     if os.environ.get("METACULUS_TOKEN"):
         listing = posts(PRACTICE)
     else:
         print("No Metaculus key yet, so this uses a saved practice question.")
         listing = json.loads((HERE / "tests" / "fixtures" / "practice.json").read_text(encoding="utf-8"))
-    found = [(p["id"], p["question"]) for p in listing if (p.get("question") or {}).get("type") in TYPES]
+    found = [(p["id"], q) for p in listing for q in questions(p) if q.get("type") in TYPES and q.get("status", "open") == "open"]
     if not found:
         raise SystemExit("the practice area has no open question right now")
     if show_list:
@@ -655,12 +752,16 @@ def practice(post, number, show_list=False):
             print(f"{i}: [{q['type']}] {q['title']}")
         return
     pid, q = found[number % len(found)]
-    print(f"Practice question: {q['title']}\nSix Claude sessions work on it. This usually takes 2 to 10 minutes.", flush=True)
-    ans, text, uses = forecast(q, "main", left=180)
+    print(f"Practice question: {q['title']}\nSeveral Claude sessions work on it. This usually takes 2 to 10 minutes.", flush=True)
+    ans, text, uses = forecast(q, plan, left=180)
     print("\n" + text + "\n\nUsage: " + json.dumps(uses))
     if post:
         send(pid, q, ans, text)
-        print("\nPosted to the practice area.")
+        print("\nPosted to the practice area. Asking Metaculus what it saved:")
+        forecast_ok, comment_ok = saved(pid, q["id"])
+        print(f"Answer saved: {'yes' if forecast_ok else 'NO'}\nComment saved: {'yes' if comment_ok else 'NO'}")
+        if not (forecast_ok and comment_ok):
+            raise SystemExit(1)
 
 
 def check_logins():
@@ -681,6 +782,7 @@ def main(argv=None):
     ap.add_argument("--post", action="store_true", help="practice only: also post to the practice area")
     ap.add_argument("--number", type=int, default=0, help="practice only: which practice question")
     ap.add_argument("--list", action="store_true", help="practice only: list the practice questions")
+    ap.add_argument("--quick", action="store_true", help="practice only: the smaller MiniBench team")
     a = ap.parse_args(argv)
     load_keys()
     if not os.environ.get("METACULUS_TOKEN") and (a.command != "practice" or a.post):
@@ -688,7 +790,7 @@ def main(argv=None):
     if a.command == "check":
         check_logins()
     elif a.command == "practice":
-        practice(a.post, a.number, a.list)
+        practice(a.post, a.number, a.list, "mini" if a.quick else "main")
     elif a.command == "run":
         run()
     elif a.command == "learn":
