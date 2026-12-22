@@ -167,7 +167,7 @@ class Forecasts(unittest.TestCase):
             return {"id": 5, "question": q}
         with mock.patch.object(bot, "api", api), mock.patch.object(bot, "ask_any", None), \
                 mock.patch.object(bot.forecast, "__defaults__", (lambda *a: (reply(q, 0.3719), dict(USE)), None)):
-            bot.handle(5, "main")
+            bot.handle(5, q["id"], "main")
         self.assertEqual([p for p, _ in sent], ["posts/5/", "questions/forecast/", "comments/create/"])
         self.assertEqual(sent[1][1][0]["probability_yes"], 0.3719)
         self.assertTrue(sent[2][1]["is_private"])
@@ -315,7 +315,7 @@ class Safety(unittest.TestCase):
     def test_answered_questions_are_skipped(self):
         base = {"status": "open", "type": "binary"}
         ps = [{"id": 1, "question": dict(base)}, {"id": 2, "question": dict(base, my_forecasts={"latest": {"forecast_values": [.5, .5]}})},
-              {"id": 3, "question": dict(base, status="closed")}, {"id": 4, "question": dict(base, type="date")}, {"id": 5}]
+              {"id": 3, "question": dict(base, status="closed")}, {"id": 4, "question": dict(base, type="conditional")}, {"id": 5}]
         self.assertEqual([i for i, _ in bot.todo(ps)], [1])
 
     def test_claude_never_sees_the_metaculus_key(self):
@@ -344,7 +344,110 @@ class Safety(unittest.TestCase):
 
     def test_contest_setting(self):
         with mock.patch.dict(os.environ, {"CONTESTS": "33121:main, minibench:mini"}):
-            self.assertEqual(bot.contests(), [("33121", "main"), ("minibench", "mini")])
+            self.assertEqual(bot.contests(), [("33121", "main", ""), ("minibench", "mini", "")])
+
+
+def ago(hours):
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+
+
+def asked(opened, closes, answered=None, **more):
+    """An open question: hours since it opened, hours until it closes, hours since my answer."""
+    mine = {"latest": {"forecast_values": [.5, .5], "start_time": time.time() - answered * 3600, "end_time": None}} if answered is not None else None
+    return dict({"id": 7, "title": "t", "status": "open", "type": "binary", "open_time": ago(opened), "scheduled_close_time": ago(-closes),
+                 "spot_scoring_time": ago(-closes), "my_forecasts": mine}, **more)
+
+
+class Contests(unittest.TestCase):
+    def setUp(self):
+        self.err = io.StringIO()
+        cm = contextlib.redirect_stderr(self.err)
+        cm.__enter__()
+        self.addCleanup(cm.__exit__, None, None, None)
+
+    def test_finds_every_contest_that_pays_bots_and_no_other(self):
+        base = {"bot_leaderboard_status": "include", "prize_pool": "7500.00", "close_date": ago(-900), "user_permission": "forecaster",
+                "score_type": "spot_peer_tournament", "slug": "x"}
+        listing = [dict(base, id=1, slug="spring", bot_leaderboard_status="bots_only", prize_pool="50000.00"), dict(base, id=2, slug="pulse"),
+                   dict(base, id=3, slug=None, prize_pool="3400.00", score_type="peer_tournament"), dict(base, id=4, close_date=ago(5)),
+                   dict(base, id=5, bot_leaderboard_status="exclude_and_show"), dict(base, id=6, prize_pool=None),
+                   dict(base, id=7, user_permission="viewer"), dict(base, id=8, slug="new", close_date=None)]
+        with mock.patch.dict(os.environ, {"CONTESTS": ""}), mock.patch.object(bot, "api", lambda *a, **k: listing):
+            self.assertEqual(bot.contests(), [("minibench", "mini", ""), ("spring", "main", ""), ("pulse", "main", "spot_peer_tournament"),
+                                              ("3", "mini", "peer_tournament"), ("new", "main", "spot_peer_tournament")])
+
+    def test_one_answer_only_where_that_is_the_rule(self):
+        self.assertTrue(bot.due(asked(1, 2)))
+        self.assertFalse(bot.due(asked(1, 2, 1)))
+        self.assertFalse(bot.due(asked(900, 2, 800)))
+
+    def test_closing_answer_contests_get_an_early_and_a_last_answer(self):
+        s = "spot_peer_tournament"
+        self.assertTrue(bot.due(asked(1, 150), s))
+        self.assertFalse(bot.due(asked(50, 100, 49), s))
+        self.assertTrue(bot.due(asked(146, 4, 145), s))
+        self.assertFalse(bot.due(asked(149, 1, 3), s))
+        self.assertFalse(bot.due(asked(50, 100, spot_scoring_time=ago(10)), s))
+        self.assertEqual(bot.job(1, asked(1, 150), "main", s)[4], "mini")
+        self.assertEqual(bot.job(1, asked(146, 4), "main", s)[4], "main")
+
+    def test_everyday_contests_are_refreshed_now_and_then(self):
+        s = "peer_tournament"
+        self.assertTrue(bot.due(asked(2000, 4000), s))
+        self.assertFalse(bot.due(asked(2000, 4000, 24 * 20), s))
+        self.assertTrue(bot.due(asked(2000, 4000, 24 * 22), s))
+        self.assertFalse(bot.due(asked(48, 100, 47), s))
+        ran_out = asked(2000, 4000, 30)
+        ran_out["my_forecasts"]["latest"]["end_time"] = time.time() - 60
+        self.assertTrue(bot.due(ran_out, s))
+
+    def test_groups_are_split_and_share_their_rules(self):
+        subs = [asked(1, 50, id=11, label="Nvidia"), asked(1, 50, 0.5, id=12, label="Apple"), asked(1, 50, id=13, status="closed")]
+        post = {"id": 9, "question": None, "group_of_questions": {"questions": subs, "resolution_criteria": "RULES", "description": None, "fine_print": "F"}}
+        found = bot.todo([post])
+        self.assertEqual([(i, q["id"], q["resolution_criteria"]) for i, q in found], [(9, 11, "RULES")])
+        q = found[0][1]
+        text = bot.comment(q, 0.4, [["source", "why", 0.4, 0.4, dict(USE)]])
+        self.assertIn("for Nvidia", text)
+        self.assertTrue(bot.about({"text": text}, q))
+        self.assertFalse(bot.about({"text": text}, dict(q, id=1)))
+        self.assertEqual(learn.saved_runs([{"text": text}])[0]["estimate"], 0.4)
+
+    def test_urgent_first_and_slow_ones_only_with_room(self):
+        spot = "spot_peer_tournament"
+        ps = {"a": [{"id": i, "question": asked(1, 100 + i, id=i)} for i in range(6)], "b": [{"id": 50, "question": asked(1, 2, id=50)}],
+              "c": [{"id": 50, "question": asked(1, 2, id=50)}]}
+        for used, want in ((0.1, [50, 0, 1]), (0.7, [50])):
+            seen = []
+            with mock.patch.dict(os.environ, {"LIVE": "1", "PARALLEL": "1"}), mock.patch.object(bot, "contests", lambda: [("a", "main", spot), ("b", "main", ""), ("c", "main", "")]), \
+                    mock.patch.object(bot, "posts", lambda s: ps[s]), mock.patch.object(bot.LOGINS, "used", used), \
+                    mock.patch.object(bot, "handle", lambda pid, *a: seen.append(pid)):
+                bot.run()
+            self.assertEqual(seen[:1] + sorted(seen[1:]), want)
+
+    def test_no_contest_list_still_answers_minibench(self):
+        seen = []
+        with mock.patch.dict(os.environ, {"LIVE": "1", "CONTESTS": ""}), mock.patch.object(bot, "api", side_effect=bot.SiteError("down")), \
+                mock.patch.object(bot, "posts", lambda s: seen.append(s) or []), self.assertRaises(SystemExit):
+            bot.run()
+        self.assertEqual(seen, ["minibench"])
+
+
+class Dates(unittest.TestCase):
+    q = {"id": 1, "type": "date", "title": "When?", "open_lower_bound": False, "open_upper_bound": True,
+         "scaling": {"range_min": 1767225600, "range_max": 1893456000, "zero_point": None, "inbound_outcome_count": 200}}
+
+    def test_dates_become_a_valid_curve_and_back(self):
+        days = ["2026-02-01", "2026-06-01", "2026-09-01", "2026-12-01", "2027-02-01", "2027-04-01", "2027-06-01", "2027-08-01", "2027-11-01",
+                "2028-03-01", "2028-10-01", "2029-05-01", "2030-06-01"]
+        cdf = curve.parse(self.q, dict(zip(map(str, curve.PCTS), days)))
+        curve.check(cdf, self.q)
+        self.assertEqual(curve.middle(self.q, cdf)[:4], "2027")
+        self.assertEqual(curve.payload(self.q, cdf)["continuous_cdf"], cdf)
+        self.assertIn("YYYY-MM-DD", bot.shape(self.q))
+        self.assertIn("2026-01-01", bot.details(self.q))
+        with self.assertRaises(ValueError):
+            curve.parse(self.q, dict.fromkeys(map(str, curve.PCTS), "never"))
 
 
 if __name__ == "__main__":
