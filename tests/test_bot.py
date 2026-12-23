@@ -173,6 +173,22 @@ class Forecasts(unittest.TestCase):
         self.assertTrue(sent[2][1]["is_private"])
         self.assertNotIn("37", self.err.getvalue().replace(datetime.now(timezone.utc).strftime("%H:%M"), "").split("answered")[1])
 
+    def test_learns_from_a_comment_made_public(self):
+        q = next(q for q in QS if q["type"] == "binary")
+        text = "why" + chr(10) + "runs: " + json.dumps([{"who": "a"}])
+
+        def api(method, path, body=None, params=None, **k):
+            if path == "users/me/":
+                return {"id": 9}
+            return {"results": [{"text": text}] if params["is_private"] == "false" else []}
+        seen = []
+        with mock.patch.object(bot, "api", api), mock.patch.object(bot, "contests", lambda: [("fall", "main", "")]), \
+                mock.patch.object(bot, "posts", lambda *a: [{"id": 5}]), mock.patch.object(bot, "questions", lambda p: [q]), \
+                mock.patch.object(bot, "answered", lambda q: True), mock.patch.object(bot.time, "sleep", lambda s: None), \
+                mock.patch.object(bot.learn, "compare", lambda items: seen.append(items) or ({}, {})), \
+                mock.patch.object(bot.learn, "table", lambda *a: "table"), contextlib.redirect_stdout(io.StringIO()):
+            bot.learn_from_results()
+        self.assertEqual([runs for _, runs in seen[0]], [[{"who": "a"}]])
 
 class Prices(unittest.TestCase):
     def test_finds_the_right_assets(self):
