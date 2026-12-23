@@ -729,7 +729,9 @@ def learn_from_results(most=150):
             for q in questions(p):
                 if q.get("type") not in TYPES or not answered(q):
                     continue
-                mine = api("GET", "comments/", params={"post": p["id"], "author": me, "is_private": "true", "limit": 50}).get("results") or []
+                # Metaculus can make a bot's comment public once a question has closed, so look in both places.
+                mine = [c for private in ("true", "false") for c in api("GET", "comments/", params={
+                    "post": p["id"], "author": me, "is_private": private, "limit": 50}).get("results") or []]
                 runs = learn.saved_runs([c for c in mine if about(c, q)])
                 if runs:
                     items.append((q, runs))
